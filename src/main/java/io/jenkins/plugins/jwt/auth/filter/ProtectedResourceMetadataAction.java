@@ -41,11 +41,11 @@ public class ProtectedResourceMetadataAction implements UnprotectedRootAction {
     }
 
     private String extractProtectedResourcePath(StaplerRequest2 request) {
-        String requestUri = request.getRequestURI();
-        String contextPath = request.getContextPath();
-        if (contextPath != null && !contextPath.isBlank() && requestUri.startsWith(contextPath)) {
-            requestUri = requestUri.substring(contextPath.length());
+        RoutingPath path = RoutingPath.from(request.getRequestURI(), request.getContextPath());
+        if (path == null) {
+            return null;
         }
+        String requestUri = path.relative();
         String wellKnownPrefix = "/" + WELL_KNOWN_PATH;
         if (requestUri.equals(wellKnownPrefix) || requestUri.equals(wellKnownPrefix + "/")) {
             return "/";
