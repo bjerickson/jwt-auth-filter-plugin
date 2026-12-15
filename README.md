@@ -54,13 +54,19 @@ own operation and parameter permissions.
 | `jwksUrl` | HTTPS URL without embedded credentials or a fragment. Restrict controller egress to approved key hosts. |
 | `signingAlgorithm` | One pinned algorithm per policy. Defaults to RS256. Supports RS, PS and ES with 256, 384 or 512 suffixes. |
 | `accessTokenMarker` | By default, the signed header type must be `at+jwt` or `application/at+jwt`. For a generic `JWT` header, configure a signed claim unique to access tokens, such as `token_use=access`. Confirm other token types cannot carry that marker. |
-| `protectedPaths` | Comma-separated absolute paths or Ant patterns matched against the request URI without the query string. |
+| `protectedPaths` | Comma-separated absolute paths or Ant patterns matched against the decoded route, including the Jenkins context path. Use literal spaces and plus signs. Query strings are excluded. |
 | `allowedMethods` | Defaults to GET. Comma-separated uppercase GET, HEAD, POST, PUT, PATCH or DELETE. |
 | `requiredScopes`, `scopeClaim` | Require all space-separated scopes in the configured claim, which defaults to `scope`. Accepts a space-separated string or an array of strings. Blank required scopes prevent authentication. |
 | `usernameClaim` | Defaults to `sub`. Require a stable string matching an existing Jenkins ID exactly. The plugin does not provision users or change names or email addresses. |
 | `groupsFromSecurityRealm` | Defaults to false. Set true only for a realm that supports live account and group lookup. Lookup failure denies access in this mode. |
 | `groupsClaim`, `allowedGroups` | Claim mode accepts a group string or a list of strings, default claim `groups`. Both modes restrict groups to the comma-separated allowlist. Empty means no group authorities. |
 | `requireBearer` | Defaults to false. Set true to require bearer credentials on every request matching these paths, including other HTTP methods. Avoid broad patterns that include browser administration or login. |
+
+Use decoded names for both issuer paths and protected resource paths. If upgrading, review any
+configured paths that contain percent escapes. The filter decodes each request path once, preserves
+literal plus signs and collapses repeated slashes. With policies or resources configured, it rejects
+malformed escapes, encoded slashes, backslashes, control characters and dot segments with HTTP 400
+before selecting a policy.
 
 A bearer token must match exactly one policy by path, method, issuer and audience. Ambiguous
 matches fail. The filter requires a signed subject, an issued-at time and an expiration. It allows up

@@ -31,11 +31,11 @@ public final class JwtBearerTokenFilter implements Filter {
     private static final String SCHEME = "Bearer";
     private static final int MAX_TOKEN_LENGTH = 16384;
 
-    private record ActiveRequest(JwtBearerTokenAuthentication authentication, String method, String path) {
+    private record ActiveRequest(JwtBearerTokenAuthentication authentication, String method, String requestURI) {
         boolean matches(HttpServletRequest request) {
             return authentication == Jenkins.getAuthentication2()
                     && method.equals(request.getMethod())
-                    && path.equals(request.getRequestURI());
+                    && requestURI.equals(request.getRequestURI());
         }
     }
 
@@ -65,11 +65,28 @@ public final class JwtBearerTokenFilter implements Filter {
     /** Returns false only when normal Jenkins handling (including CSRF validation) should continue. */
     static boolean process(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws IOException, ServletException {
-        JwtBearerTokenFilterConfiguration config = JwtBearerTokenFilterConfiguration.getInstance();
-        String path = request.getRequestURI();
+        return process(request, response, chain, JwtBearerTokenFilterConfiguration.getInstance());
+    }
+
+    static boolean process(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain chain,
+            JwtBearerTokenFilterConfiguration config)
+            throws IOException, ServletException {
+        List<Issuer> issuers = config.getIssuers();
+        if (issuers.isEmpty() && config.getProtectedResources().isEmpty()) {
+            return false;
+        }
+        String requestURI = request.getRequestURI();
+        RoutingPath path = RoutingPath.from(requestURI, request.getContextPath());
+        if (path == null) {
+            response.sendError(HttpServletResponse.SC_BAD_REQUEST);
+            return true;
+        }
         List<Issuer> policies =
-                config.getIssuers().stream().filter(i -> i.matchesPath(path)).toList();
-        ProtectedResourceMetadata resource = config.findProtectedResource(path, request.getContextPath());
+                issuers.stream().filter(i -> i.matchesRoute(path)).toList();
+        ProtectedResourceMetadata resource = config.getProtectedResourceMetadataForWellKnownPath(path.relative());
         if (policies.isEmpty() && resource == null) {
             return false;
         }
@@ -110,7 +127,7 @@ public final class JwtBearerTokenFilter implements Filter {
 
         boolean completed = false;
         try (ACLContext context = ACL.as2(auth)) {
-            request.setAttribute(ACTIVE, new ActiveRequest(auth, request.getMethod(), path));
+            request.setAttribute(ACTIVE, new ActiveRequest(auth, request.getMethod(), requestURI));
             SecurityListener.fireAuthenticated2(new User(auth.getName(), "", auth.getAuthorities()));
             chain.doFilter(request, response);
             completed = true;

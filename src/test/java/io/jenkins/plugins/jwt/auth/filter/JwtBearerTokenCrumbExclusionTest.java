@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import jenkins.model.Jenkins;
 import jenkins.security.SecurityListener;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -73,7 +75,7 @@ class JwtBearerTokenCrumbExclusionTest {
             throws Exception {
         configure(jenkinsRule);
 
-        HttpResponse<String> response = post(jenkinsRule.getURL() + "mcp-test/mcp", null);
+        HttpResponse<String> response = post(jenkinsRule.getURL() + "mcp-test/%6Dcp", null);
 
         assertEquals(
                 401,
@@ -144,7 +146,7 @@ class JwtBearerTokenCrumbExclusionTest {
         JwtBearerTokenFilterConfiguration.getInstance().setIssuers(List.of(issuer));
         User.getById("alice", true).save();
         String bearer = "Bearer " + sign(key, "jobs.read");
-        HttpServletRequest request = fakeRequest(base + "/mcp-test/mcp", bearer, base);
+        HttpServletRequest request = fakeRequest(base + "/%6Dcp-test/mcp", bearer, base);
         var previous = Jenkins.getAuthentication2();
         AtomicInteger calls = new AtomicInteger();
         IOException downstream = new IOException("test failure");
@@ -197,12 +199,48 @@ class JwtBearerTokenCrumbExclusionTest {
         configure(jenkinsRule);
         String base = jenkinsRule.getURL().getPath().replaceAll("/$", "");
         JwtBearerTokenFilterConfiguration.getInstance().getIssuers().get(0).setRequireBearer(true);
-        HttpServletRequest request = fakeRequest(base + "/mcp-test/mcp", null, base);
+        HttpServletRequest request = fakeRequest(base + "/%6Dcp-test/mcp", null, base);
         var session = UsernamePasswordAuthenticationToken.authenticated("browser", "", List.of());
         try (ACLContext context = ACL.as2(session)) {
-            assertTrue(new JwtBearerTokenCrumbExclusion().process(request, fakeResponse(), (req, rsp) -> {
+            FilterChain unexpected = (req, rsp) -> {
                 throw new AssertionError("Bearer-only policy must reject session credentials");
-            }));
+            };
+            assertTrue(new JwtBearerTokenCrumbExclusion().process(request, fakeResponse(), unexpected));
+            new JwtBearerTokenFilter().doFilter(request, fakeResponse(), unexpected);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "/jenkins/job/example/build, 401",
+        "/jenkins/job/%65xample/build, 401",
+        "/jenkins/job/%65xample/buildHistory, 200",
+        "/jenkins/job/example%2Fbuild, 400"
+    })
+    void checksExactRouteBeforeSessionFallback(String uri, int expectedStatus) throws Exception {
+        var config = new JwtBearerTokenFilterConfiguration() {
+            @Override
+            public void load() {
+                // Keep this request-level test independent of a running Jenkins controller.
+            }
+        };
+        Issuer issuer = new Issuer("https://issuer.example.test/keys", "jenkins", "/jenkins/job/example/build");
+        issuer.setRequireBearer(true);
+        config.setIssuers(List.of(issuer));
+        HttpServletRequest request = fakeRequest(uri, null, "/jenkins");
+        HttpServletResponse response = fakeResponse();
+        var session = UsernamePasswordAuthenticationToken.authenticated("browser", "", List.of());
+        try (ACLContext context = ACL.as2(session)) {
+            boolean handled = JwtBearerTokenFilter.process(
+                    request,
+                    response,
+                    (req, rsp) -> {
+                        throw new AssertionError("A session must never be dispatched as a bearer request");
+                    },
+                    config);
+            assertEquals(expectedStatus != 200, handled);
+            assertEquals(expectedStatus, response.getStatus());
+            assertSame(session, Jenkins.getAuthentication2());
         }
     }
 
@@ -286,12 +324,22 @@ class JwtBearerTokenCrumbExclusionTest {
     }
 
     private static HttpServletResponse fakeResponse() {
+        AtomicInteger status = new AtomicInteger(HttpServletResponse.SC_OK);
         return (HttpServletResponse) Proxy.newProxyInstance(
                 JwtBearerTokenCrumbExclusionTest.class.getClassLoader(),
                 new Class<?>[] {HttpServletResponse.class},
-                (proxy, method, args) -> "getWriter".equals(method.getName())
-                        ? new PrintWriter(new StringWriter())
-                        : defaultValue(method.getReturnType()));
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("setStatus".equals(name) || "sendError".equals(name)) {
+                        status.set((Integer) args[0]);
+                    }
+                    if ("getStatus".equals(name)) {
+                        return status.get();
+                    }
+                    return "getWriter".equals(name)
+                            ? new PrintWriter(new StringWriter())
+                            : defaultValue(method.getReturnType());
+                });
     }
 
     private static Object defaultValue(Class<?> returnType) {

@@ -106,12 +106,8 @@ public class JwtBearerTokenFilterConfiguration extends GlobalConfiguration {
     }
 
     public ProtectedResourceMetadata findProtectedResource(String requestURI, String contextPath) {
-
-        String path = normalizePath(requestURI);
-        if (isNonBlank(contextPath) && (path.equals(contextPath) || path.startsWith(contextPath + "/"))) {
-            path = path.substring(contextPath.length());
-        }
-        return getProtectedResourceMetadataForWellKnownPath(path);
+        RoutingPath path = RoutingPath.from(requestURI, contextPath);
+        return path == null ? null : getProtectedResourceMetadataForWellKnownPath(path.relative());
     }
 
     public ProtectedResourceMetadata getProtectedResourceMetadataForWellKnownPath(String wellKnownPath) {

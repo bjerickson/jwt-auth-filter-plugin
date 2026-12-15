@@ -243,7 +243,15 @@ public class Issuer implements Describable<Issuer> {
         return matchesPath(protectedPaths, requestURI);
     }
 
-    static boolean matchesPath(String patterns, String path) {
+    static boolean matchesPath(String patterns, String requestURI) {
+        return matchesRoute(patterns, RoutingPath.decode(requestURI));
+    }
+
+    boolean matchesRoute(RoutingPath path) {
+        return matchesRoute(protectedPaths, path.full());
+    }
+
+    private static boolean matchesRoute(String patterns, String path) {
         return patterns != null
                 && path != null
                 && Arrays.stream(patterns.split(PATH_SEPARATOR))
